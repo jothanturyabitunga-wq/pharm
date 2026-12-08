@@ -1,0 +1,603 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LEDOS | Admin Dashboard</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+
+<body>
+
+<div id="login">
+  <form id="loginForm">
+    <h2>LEDOS Admin</h2>
+    <p class="muted">Enter the admin password to continue.</p>
+    <label class="field">Password
+      <input id="loginPassword" type="password" autocomplete="current-password" required>
+    </label>
+    <div id="loginError"></div>
+    <button class="btn" type="submit" style="width:100%">Sign in</button>
+  </form>
+</div>
+
+<header class="top">
+  <div class="brand">
+    LEDOS
+    <small>MEDICAL CENTRE LIMITED · ADMIN</small>
+  </div>
+  <div>
+    <a href="index.html">View customer website ↗</a>
+    &nbsp;·&nbsp;
+    <a href="#" id="changePassword">Change password</a>
+    &nbsp;·&nbsp;
+    <a href="#" id="logout">Log out</a>
+  </div>
+</header>
+
+<main class="wrap">
+
+<h1>Pharmacy administration</h1>
+
+<p class="notice">
+  Welcome to the LEDOS administration dashboard.
+  Changes are saved in this browser using local storage.
+  They are not automatically synchronized with other devices.
+</p>
+
+<div class="stats">
+  <div class="stat">
+    Catalogue products
+    <strong id="totalProducts">0</strong>
+  </div>
+  <div class="stat">
+    Categories
+    <strong>8</strong>
+  </div>
+  <div class="stat">
+    Customer orders
+    <strong id="totalOrders">0</strong>
+  </div>
+</div>
+
+<div class="layout">
+
+<section class="panel">
+  <h2 id="formHeading">Edit catalogue product</h2>
+
+  <form id="productForm">
+    <input type="hidden" id="productId">
+
+    <label class="field">
+      Product / brand name
+      <input id="name" required>
+    </label>
+
+    <label class="field">
+      Category
+      <select id="category"></select>
+    </label>
+
+    <label class="field">
+      Active ingredient
+      <input id="ingredient">
+    </label>
+
+    <label class="field">
+      Strength, pack size and description
+      <textarea id="description" rows="3"></textarea>
+    </label>
+
+    <label class="field">
+      Manufacturer price (UGX)
+      <input id="manufacturerPrice" type="number" min="0">
+    </label>
+
+    <label class="field">
+      Packaging image URL or path
+      <input id="image" placeholder="images/category/product.jpg">
+    </label>
+
+    <label class="field">
+      LEDOS selling price (UGX)
+      <input id="sellingPrice" type="number" min="0" step="1">
+    </label>
+
+    <label class="field">
+      Stock status
+      <select id="stock">
+        <option>Pending verification</option>
+        <option>In stock</option>
+        <option>Out of stock</option>
+      </select>
+    </label>
+
+    <label class="field">
+      Prescription required?
+      <select id="prescription">
+        <option value="false">No</option>
+        <option value="true">Yes</option>
+      </select>
+    </label>
+
+    <div class="actions">
+      <button class="btn" type="submit">Save changes</button>
+      <button class="btn secondary" type="button" id="resetForm">Clear form</button>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Product catalogue</h2>
+
+  <label class="field">
+    Filter products
+    <input id="filter" type="search"
+      placeholder="Search name, ingredient or category">
+  </label>
+
+  <div class="actions">
+    <button class="btn secondary" id="refreshProducts" type="button">
+      Refresh catalogue
+    </button>
+    <button class="btn secondary" id="newProduct" type="button">
+      Add new product
+    </button>
+    <button class="btn secondary" id="exportCatalogue" type="button">Back up catalogue</button>
+    <button class="btn secondary" id="importCatalogue" type="button">Restore backup</button>
+    <input id="importFile" type="file" accept="application/json" hidden>
+  </div>
+  <p id="emptyNotice" class="notice" hidden style="margin-top:12px">
+    The catalogue is empty because this browser has not loaded the shop yet.
+    Open <a href="pharmacy.html">pharmacy.html</a> once, then come back and press
+    “Refresh catalogue”.
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Product</th>
+          <th>Category</th>
+          <th>Manufacturer</th>
+          <th>Selling price</th>
+          <th>Stock</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="productRows"></tbody>
+    </table>
+  </div>
+  <p class="muted">Prices remain pending until verified.</p>
+</section>
+
+</div>
+
+<section class="panel orders">
+  <h2>Customer order requests</h2>
+  <div class="actions" style="margin:0 0 10px">
+    <button class="btn secondary" id="exportOrders" type="button">Export orders (CSV)</button>
+  </div>
+  <div id="ordersList" class="muted">
+    No locally saved orders found.
+  </div>
+</section>
+
+<div id="message"></div>
+
+</main>
+
+<script>
+const categories = [
+  ['pain-relief','Pain relief'],
+  ['antibiotics','Antibiotics'],
+  ['vitamins','Vitamins & supplements'],
+  ['cold-and-flu','Cold & flu'],
+  ['digestive-health','Digestive health'],
+  ['skin-care','Skin care'],
+  ['mother-and-baby','Mother & baby'],
+  ['first-aid','First aid']
+];
+
+const $ = id => document.getElementById(id);
+
+const money = value =>
+  value === null || value === undefined || value === ""
+    ? "Pending"
+    : "UGX " + Number(value).toLocaleString("en-UG");
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, c => ({
+    "&":"&amp;",
+    "<":"&lt;",
+    ">":"&gt;",
+    '"':"&quot;",
+    "'":"&#39;"
+  })[c]);
+}
+
+let products = [];
+let orders = [];
+
+$("category").innerHTML = categories
+  .map(c => `<option value="${c[0]}">${c[1]}</option>`)
+  .join("");
+
+function getStored(key, fallback) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key));
+    return value ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveProducts() {
+  localStorage.setItem(
+    "ledosBaseCatalogue",
+    JSON.stringify(products)
+  );
+
+  const overrides = {};
+
+  products.forEach(product => {
+    if (product.id <= 80) {
+      overrides[String(product.id)] = {
+        ...product
+      };
+    }
+  });
+
+  localStorage.setItem(
+    "ledosProductOverrides",
+    JSON.stringify(overrides)
+  );
+
+  localStorage.setItem(
+    "ledosExtraProducts",
+    JSON.stringify(products.filter(p => p.id > 80))
+  );
+}
+
+function loadProducts() {
+  products = getStored("ledosBaseCatalogue", []);
+
+  const extras = getStored("ledosExtraProducts", []);
+  const deleted = getStored("ledosDeletedProducts", []).map(String);
+
+  products = [
+    ...products.filter(p => !deleted.includes(String(p.id))),
+    ...extras.filter(p => !deleted.includes(String(p.id)))
+  ];
+
+  products = products.filter((p, index, arr) =>
+    arr.findIndex(x => String(x.id) === String(p.id)) === index
+  );
+
+  render();
+}
+
+function showMessage(message) {
+  $("message").textContent = message;
+}
+
+function render() {
+  const query = $("filter").value.toLowerCase();
+
+  const shown = products.filter(p =>
+    [p.name,p.ingredient,p.category]
+      .join(" ").toLowerCase().includes(query)
+  );
+
+  $("totalProducts").textContent = products.length;
+  $("totalOrders").textContent = orders.length;
+
+  $("productRows").innerHTML = shown.map(p => `
+    <tr>
+      <td>${esc(p.name)}</td>
+      <td>${esc((categories.find(c => c[0] === p.category) || [])[1] || p.category)}</td>
+      <td>${money(p.manufacturerPrice)}</td>
+      <td>${money(p.sellingPrice ?? p.price)}</td>
+      <td>${esc(p.stock || "Pending verification")}</td>
+      <td>
+        <button class="btn secondary"
+          onclick="editProduct(${Number(p.id)})">Edit</button>
+        <button class="btn danger"
+          onclick="deleteProduct(${Number(p.id)})">Delete</button>
+      </td>
+    </tr>
+  `).join("") || `<tr><td colspan="6">No products found.</td></tr>`;
+
+  $("emptyNotice").hidden = products.length > 0;
+  renderOrders();
+}
+
+function renderOrders() {
+  orders = getStored("ledosOrders", []);
+
+  $("totalOrders").textContent = orders.length;
+
+  const statuses = ["Pending","Confirmed","Ready / Out for delivery","Completed","Cancelled"];
+
+  $("ordersList").innerHTML = orders.length
+    ? orders.map((o, i) => `
+      <div class="order">
+        <b>${esc(o.reference || "Order request")}</b>
+        · ${esc(o.customer?.customerName || "Customer")}
+        ${o.createdAt ? `<span class="muted">· ${esc(new Date(o.createdAt).toLocaleString())}</span>` : ""}
+        <br>
+        <span class="muted">
+          ${esc(o.customer?.phone || "")}
+          · ${esc(o.customer?.location || "")}
+        </span>
+        ${o.customer?.notes ? `<br><span class="muted">Notes: ${esc(o.customer.notes)}</span>` : ""}
+        <br>
+        ${(o.items || []).map(i2 =>
+          `${esc(i2.product || "Product")} × ${esc(i2.qty)}${i2.prescription ? " (Rx)" : ""}`
+        ).join(", ")}
+        <br>
+        <span class="muted">Estimated total: ${money(o.estimatedTotal)}</span>
+        <br>
+        <select onchange="setOrderStatus(${i}, this.value)">
+          ${statuses.map(s => `<option ${s === (o.status || "Pending") ? "selected" : ""}>${s}</option>`).join("")}
+        </select>
+        <button class="btn danger" type="button" onclick="deleteOrder(${i})">Delete</button>
+      </div>
+    `).join("")
+    : "No locally saved orders found.";
+}
+
+function setOrderStatus(index, status) {
+  const list = getStored("ledosOrders", []);
+  if (!list[index]) return;
+  list[index].status = status;
+  localStorage.setItem("ledosOrders", JSON.stringify(list));
+  showMessage("Order status updated.");
+}
+
+function deleteOrder(index) {
+  const list = getStored("ledosOrders", []);
+  if (!list[index]) return;
+  if (!confirm("Delete order " + (list[index].reference || "") + "?")) return;
+  list.splice(index, 1);
+  localStorage.setItem("ledosOrders", JSON.stringify(list));
+  renderOrders();
+  showMessage("Order deleted.");
+}
+
+function download(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function csvCell(value) {
+  return '"' + String(value ?? "").replace(/"/g, '""') + '"';
+}
+
+$("exportOrders").addEventListener("click", () => {
+  const list = getStored("ledosOrders", []);
+  if (!list.length) return showMessage("No orders to export.");
+  const rows = [["Reference","Date","Name","Phone","Location","Notes","Items","Estimated total (UGX)","Status"]];
+  list.forEach(o => rows.push([
+    o.reference, o.createdAt || "", o.customer?.customerName, o.customer?.phone,
+    o.customer?.location, o.customer?.notes,
+    (o.items || []).map(i => `${i.product} x ${i.qty}`).join("; "),
+    o.estimatedTotal ?? "", o.status || "Pending"
+  ]));
+  download("ledos-orders.csv", rows.map(r => r.map(csvCell).join(",")).join("\n"), "text/csv");
+});
+
+function editProduct(id) {
+  const p = products.find(x => Number(x.id) === Number(id));
+  if (!p) return;
+
+  $("productId").value = p.id;
+  $("name").value = p.name || "";
+  $("category").value = p.category || "pain-relief";
+  $("ingredient").value = p.ingredient || "";
+  $("description").value = p.description || "";
+  $("manufacturerPrice").value = p.manufacturerPrice ?? "";
+  $("sellingPrice").value = p.sellingPrice ?? p.price ?? "";
+  $("image").value = p.image || "";
+  $("stock").value = p.stock || "Pending verification";
+  $("prescription").value = String(Boolean(p.prescription));
+
+  $("formHeading").textContent = "Editing: " + p.name;
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+
+function clearForm() {
+  $("productForm").reset();
+  $("productId").value = "";
+  $("formHeading").textContent = "Add or edit catalogue product";
+}
+
+$("productForm").addEventListener("submit", event => {
+  event.preventDefault();
+
+  const id = $("productId").value;
+
+  const data = {
+    name:$("name").value.trim(),
+    category:$("category").value,
+    ingredient:$("ingredient").value.trim(),
+    description:$("description").value.trim(),
+    manufacturerPrice:$("manufacturerPrice").value === ""
+      ? null : Number($("manufacturerPrice").value),
+    sellingPrice:$("sellingPrice").value === ""
+      ? null : Number($("sellingPrice").value),
+    stock:$("stock").value,
+    prescription:$("prescription").value === "true",
+    image:$("image").value.trim()
+  };
+
+  if (id) {
+    const index = products.findIndex(p => String(p.id) === String(id));
+
+    if (index === -1) return;
+
+    products[index] = {
+      ...products[index],
+      ...data
+    };
+
+    showMessage("Product updated successfully.");
+
+  } else {
+    const nextId = Math.max(80, ...products.map(p => Number(p.id) || 0)) + 1;
+
+    products.push({
+      id:nextId,
+      ...data,
+      price:null,
+      priceLabel:"Price pending verification"
+    });
+
+    showMessage("New product added successfully.");
+  }
+
+  saveProducts();
+  clearForm();
+  render();
+});
+
+function deleteProduct(id) {
+  const product = products.find(p => Number(p.id) === Number(id));
+  if (!product) return;
+
+  if (!confirm("Delete " + product.name + " permanently from this browser's catalogue?")) {
+    return;
+  }
+
+  products = products.filter(p => Number(p.id) !== Number(id));
+
+  const deleted = getStored("ledosDeletedProducts", []).map(String);
+
+  if (!deleted.includes(String(id)) && Number(id) <= 80) {
+    deleted.push(String(id));
+  }
+
+  localStorage.setItem(
+    "ledosDeletedProducts",
+    JSON.stringify(deleted)
+  );
+
+  saveProducts();
+  clearForm();
+  render();
+
+  showMessage(product.name + " deleted.");
+}
+
+$("newProduct").addEventListener("click", () => {
+  clearForm();
+  $("formHeading").textContent = "Add new product";
+  window.scrollTo({top:0,behavior:"smooth"});
+});
+
+$("resetForm").addEventListener("click", clearForm);
+
+$("filter").addEventListener("input", render);
+
+$("refreshProducts").addEventListener("click", () => {
+  loadProducts();
+  showMessage("Catalogue refreshed.");
+});
+
+function start() {
+  orders = getStored("ledosOrders", []);
+  loadProducts();
+}
+
+start();
+
+/* ---------- Catalogue backup / restore ---------- */
+const BACKUP_KEYS = ["ledosProductOverrides","ledosExtraProducts","ledosDeletedProducts"];
+
+$("exportCatalogue").addEventListener("click", () => {
+  const backup = {};
+  BACKUP_KEYS.forEach(k => backup[k] = getStored(k, k === "ledosProductOverrides" ? {} : []));
+  download("ledos-catalogue-backup.json", JSON.stringify(backup, null, 2), "application/json");
+  showMessage("Backup downloaded. Restore it on any other device or browser.");
+});
+
+$("importCatalogue").addEventListener("click", () => $("importFile").click());
+
+$("importFile").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!BACKUP_KEYS.some(k => k in data)) throw new Error("bad file");
+    if (!confirm("Replace this browser's catalogue changes with the backup?")) return;
+    BACKUP_KEYS.forEach(k => { if (k in data) localStorage.setItem(k, JSON.stringify(data[k])); });
+    loadProducts();
+    showMessage("Backup restored. Open the shop page to see the changes.");
+  } catch (e) {
+    showMessage("That file is not a valid LEDOS catalogue backup.");
+  }
+  event.target.value = "";
+});
+
+
+/* ---------- Login ---------- */
+const DEFAULT_ADMIN_PASSWORD = "ledos2026";
+
+async function hashText(text) {
+  if (window.crypto && crypto.subtle) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+  return text;
+}
+
+async function expectedHash() {
+  return localStorage.getItem("ledosAdminHash") || await hashText(DEFAULT_ADMIN_PASSWORD);
+}
+
+function unlock() {
+  sessionStorage.setItem("ledosAdminOk", "1");
+  $("login").style.display = "none";
+}
+
+if (sessionStorage.getItem("ledosAdminOk") === "1") unlock();
+
+$("loginForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (await hashText($("loginPassword").value) === await expectedHash()) {
+    $("loginError").textContent = "";
+    $("loginPassword").value = "";
+    unlock();
+  } else {
+    $("loginError").textContent = "Incorrect password.";
+  }
+});
+
+$("logout").addEventListener("click", event => {
+  event.preventDefault();
+  sessionStorage.removeItem("ledosAdminOk");
+  $("login").style.display = "grid";
+});
+
+$("changePassword").addEventListener("click", async event => {
+  event.preventDefault();
+  const current = prompt("Current password:");
+  if (current === null) return;
+  if (await hashText(current) !== await expectedHash()) return showMessage("Current password is incorrect.");
+  const next = prompt("New password (at least 8 characters):");
+  if (next === null) return;
+  if (next.length < 8) return showMessage("Password must be at least 8 characters.");
+  localStorage.setItem("ledosAdminHash", await hashText(next));
+  showMessage("Password changed.");
+});
+</script>
+
+</body>
+</html>
